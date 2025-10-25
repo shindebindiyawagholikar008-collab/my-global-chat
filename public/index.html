@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Group Chat & File Share</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        /* Optimized CSS for better mobile responsiveness */
+        body { 
+            margin: 0; 
+            padding-bottom: 5rem; 
+            font-family: sans-serif; 
+            background: #f4f4f4; 
+        }
+        /* Set max width and center on large screens, but keep full width on mobile */
+        #chat-container {
+            max-width: 800px; 
+            margin: 0 auto; 
+        }
+        
+        #chat-window { 
+            list-style-type: none; 
+            margin: 0; 
+            padding: 0; 
+        }
+        #chat-window li { 
+            padding: 0.75rem 1rem; /* Increased padding for easier tapping */
+            border-bottom: 1px solid #eee; 
+        }
+        #chat-window li:nth-child(odd) { background: #fff; }
+        
+        /* Fixed footer for input, better spacing for mobile */
+        #message-form {
+            background: #eee; 
+            padding: 0.5rem; /* Increased padding */
+            position: fixed; 
+            bottom: 0; 
+            left: 0; 
+            right: 0;
+            display: flex; 
+            height: auto; /* Allow height to adjust */
+            box-sizing: border-box; 
+        }
+
+        #file-input { display: none; } /* Hide the default file input */
+        #file-label, #message-form > button {
+            /* Larger tap targets for mobile */
+            width: 50px; 
+            height: 40px;
+            padding: 0; 
+            margin: 0 0.25rem; 
+            display: flex; 
+            justify-content: center; 
+            align-items: center;
+            border-radius: 5px;
+            font-size: 1.2em;
+            background: #007bff; 
+            color: white; 
+            cursor: pointer;
+            border: none;
+            outline: none;
+        }
+        
+        #message-form > input[type="text"] { 
+            border: 1px solid #ccc;
+            padding: 0 1rem; 
+            flex-grow: 1; 
+            border-radius: 20px; /* Rounded input field */
+            margin: 0 0.25rem; 
+            height: 40px;
+        }
+
+        /* Login Modal styles */
+        #login-modal {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8); display: flex; justify-content: center; align-items: center;
+        }
+        #login-form {
+            background: white; padding: 20px; border-radius: 8px; text-align: center; max-width: 90%;
+        }
+        #login-form input { margin: 10px 0; padding: 8px; width: 200px; border: 1px solid #ccc; }
+        #login-form button { padding: 10px 20px; background: green; color: white; border: none; cursor: pointer; }
+
+        .user-name { font-weight: bold; color: #007bff; }
+        .system-message { color: orange; font-style: italic; }
+        .file-link { 
+            display: block; 
+            padding: 5px 10px; 
+            background: #e9ecef; 
+            border-radius: 5px; 
+            text-decoration: none; 
+            color: #333; 
+            max-width: 95%; /* Adjust for mobile width */
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+    
+    <div id="login-modal">
+        <form id="login-form">
+            <h2>Group Chat & File Sharing</h2>
+            <input id="name-input" autocomplete="off" placeholder="Enter your Name" required /><br>
+            <input id="group-input" autocomplete="off" placeholder="Enter Group Name (e.g., Tech)" required /><br>
+            <button type="submit">Join Chat</button>
+        </form>
+    </div>
+
+    <ul id="chat-window"></ul>
+
+    <form id="message-form">
+        <input type="file" id="file-input" />
+        <label for="file-input" id="file-label" title="Share File">📎</label>
+
+        <input id="m" type="text" autocomplete="off" placeholder="Type a message..." disabled />
+        <button type="submit" disabled>Send</button>
+    </form>
+
+    <script src="/socket.io/socket.io.js"></script>
+
+    <script>
+        const socket = io();
+        
+        const loginModal = document.getElementById('login-modal');
+        const loginForm = document.getElementById('login-form');
+        const nameInput = document.getElementById('name-input');
+        const groupInput = document.getElementById('group-input');
+
+        const messageForm = document.getElementById('message-form');
+        const messageInput = document.getElementById('m');
+        const sendButton = messageForm.querySelector('button[type="submit"]');
+        const chatWindow = document.getElementById('chat-window');
+
+        // New elements for file sharing
+        const fileInput = document.getElementById('file-input'); 
+
+        // Initial setup - Handle login submission
+        loginForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            const userName = nameInput.value.trim();
+            const groupName = groupInput.value.trim();
+
+            if (userName && groupName) {
+                // 1. Send user info to the server
+                socket.emit('set_user_info', { name: userName, group: groupName });
+                
+                // 2. Hide modal and enable chat inputs
+                loginModal.style.display = 'none';
+                messageInput.disabled = false;
+                sendButton.disabled = false;
+                messageInput.focus();
+                document.title = `${userName} - Group: ${groupName}`; 
+            }
+        });
+
+        // Handle text message submission
+        messageForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            if (messageInput.value) {
+                socket.emit('chat_message', messageInput.value);
+                messageInput.value = ''; 
+            }
+        });
+        
+        // Handle file selection and upload
+        fileInput.addEventListener('change', function() {
+            const file = fileInput.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+
+            // When the file is loaded into the reader
+            reader.onload = function(e) {
+                // Send the file data (ArrayBuffer) along with metadata
+                socket.emit('file_upload', {
+                    fileName: file.name,
+                    fileType: file.type,
+                    fileBuffer: e.target.result // The binary data
+                });
+                
+                // Reset file input for next upload
+                fileInput.value = '';
+            };
+
+            // Read the file as an ArrayBuffer (binary data)
+            reader.readAsArrayBuffer(file);
+        });
+
+        // ------------------
+        // Receiving Messages
+        // ------------------
+        
+        // Receive text and system messages
+        socket.on('chat_message', function(data) {
+            const item = document.createElement('li');
+            
+            if (data.isSystem) {
+                item.className = 'system-message';
+                item.textContent = data.message;
+            } else {
+                 // Format: Name: Message
+                const nameSpan = document.createElement('span');
+                nameSpan.className = 'user-name';
+                nameSpan.textContent = `${data.name}: `;
+                item.appendChild(nameSpan);
+                item.appendChild(document.createTextNode(data.message));
+            }
+            
+            chatWindow.appendChild(item);
+            window.scrollTo(0, document.body.scrollHeight);
+        });
+        
+        // Receive shared files
+        socket.on('file_shared', function(data) {
+            const item = document.createElement('li');
+            const nameSpan = document.createElement('span');
+            const fileLink = document.createElement('a');
+
+            // 1. Create the link element
+            fileLink.className = 'file-link';
+            fileLink.textContent = `⬇️ Click to Download: ${data.fileName}`;
+            fileLink.download = data.fileName; // Sets the filename for download
+
+            // 2. Convert ArrayBuffer back to a Blob URL for download
+            const blob = new Blob([data.fileBuffer], { type: data.fileType });
+            fileLink.href = URL.createObjectURL(blob); // Creates a temporary local URL
+
+            // 3. Assemble the chat message
+            nameSpan.className = 'user-name';
+            nameSpan.textContent = `${data.name} shared a file:`;
+            
+            item.appendChild(nameSpan);
+            item.appendChild(fileLink);
+            
+            chatWindow.appendChild(item);
+            window.scrollTo(0, document.body.scrollHeight);
+        });
+    </script>
+</body>
+</html>
